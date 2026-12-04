@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>날짜와 시각 고르기</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 20px;
+         background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #111); }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  p { font-size: 14px; color: var(--tg-theme-hint-color, #666); margin: 0 0 18px; }
+  label { display: block; font-size: 14px; margin: 14px 0 6px; }
+  input { width: 100%; box-sizing: border-box; font-size: 18px; padding: 10px; border-radius: 8px;
+          border: 1px solid var(--tg-theme-hint-color, #ccc); background: var(--tg-theme-secondary-bg-color, #f5f5f5);
+          color: inherit; }
+  #summary { margin-top: 18px; font-size: 16px; }
+  #error { margin-top: 10px; color: #c00; font-size: 14px; }
+  #confirm { display: none; width: 100%; margin-top: 22px; padding: 14px; font-size: 17px; border: 0; border-radius: 10px;
+             background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+</style>
+</head>
+<body>
+<!--
+  텔레그램 미니 앱 날짜, 시각 선택 화면 (2026-12-04).
+  봇이 답장 키보드의 web_app 단추로 이 페이지를 연다. 고른 값을 Telegram.WebApp.sendData 로 봇에게 돌려주고 닫힌다.
+  아무 서버에도 접속하지 않고 비밀값을 담지 않는다. 주소 뒤 값:
+    h  처리기 이름 (텔레그램 라우터가 이 이름의 처리기로 넘긴다)   k  용도 (처리기가 정한 이름)
+    n  한 번 쓰는 표 (처리기가 확인)   t  제목   d  설명
+    v  처음 값 YYYY-MM-DDTHH:MM   min 고를 수 있는 가장 이른 값   step 분 단위 (기본 1, 1보다 크면 내리고 화면에 알린다)
+  돌려주는 값 (JSON): {"h", "k", "n", "v": "YYYY-MM-DDTHH:MM"}
+-->
+<h1 id="title">날짜와 시각 고르기</h1>
+<p id="desc"></p>
+<label for="date">날짜</label>
+<input type="date" id="date">
+<label for="time">시각</label>
+<input type="time" id="time">
+<div id="summary"></div>
+<div id="error"></div>
+<button id="confirm" type="button"></button>
+<script>
+  const q = new URLSearchParams(location.search);
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const step = Math.max(1, parseInt(q.get("step") || "1", 10));   // 분 단위. 1 이면 고른 시각 그대로
+  const pad = n => String(n).padStart(2, "0");
+  const date = document.getElementById("date"), time = document.getElementById("time");
+  const confirm = document.getElementById("confirm");
+  document.getElementById("title").textContent = q.get("t") || "날짜와 시각 고르기";
+  document.getElementById("desc").textContent = q.get("d") || "";
+  time.step = step * 60;
+  if (q.get("min")) date.min = q.get("min").slice(0, 10);
+  const first = q.get("v");
+  if (first) { date.value = first.slice(0, 10); time.value = first.slice(11, 16); }
+
+  function value() {
+    if (!date.value || !time.value) return null;
+    const [h, m] = time.value.split(":").map(Number);
+    return `${date.value}T${pad(h)}:${pad(Math.floor(m / step) * step)}`;
+  }
+  function refresh() {
+    const v = value();
+    const days = "일월화수목금토";
+    const error = document.getElementById("error");
+    error.textContent = "";
+    if (!v) { document.getElementById("summary").textContent = ""; confirm.style.display = "none"; return; }
+    const d = new Date(v);
+    const picked = time.value.slice(0, 5);
+    const note = picked !== v.slice(11) ? ` (고른 ${picked} 를 ${step}분 단위로 내림)` : "";
+    document.getElementById("summary").textContent = `${d.getMonth() + 1}/${d.getDate()}(${days[d.getDay()]}) ${v.slice(11)}${note}`;
+    if (q.get("min") && v < q.get("min")) {
+      error.textContent = "고를 수 있는 가장 이른 시각보다 앞입니다";
+      confirm.style.display = "none";
+      return;
+    }
+    confirm.textContent = `${v.replace("T", " ")} 로 정하기`;
+    confirm.style.display = "block";
+  }
+  // 텔레그램 아래 단추(MainButton)는 쓰지 않고 페이지 안의 단추를 쓴다. 고르는 도중에 텔레그램 단추를 고치면 iOS 에서
+  // 휴대폰 달력이 바로 닫혔다 (2026-12-04 시험: 첫 판은 떴고, 포커스가 빠질 때 단추를 고친 판부터 안 떴다)
+  // iOS 는 선택기를 닫은 뒤에도 칸에 포커스를 남기고 신호를 늦게 보내기도 한다 (2026-12-04 시험에서 단추가 처음 값에 머물렀다).
+  // 페이지 안의 글자만 고치므로 0.3초마다 다시 읽어도 선택기를 닫지 않는다
+  let seen = "";
+  for (const el of [date, time]) for (const ev of ["input", "change", "blur"]) el.addEventListener(ev, refresh);
+  setInterval(() => { const now = `${date.value}|${time.value}`; if (now !== seen) { seen = now; refresh(); } }, 300);
+  if (tg) { tg.ready(); tg.expand(); }
+  confirm.addEventListener("click", () => {
+    const v = value();
+    if (v && tg) tg.sendData(JSON.stringify({h: q.get("h"), k: q.get("k"), n: q.get("n"), v: v}));
+  });
+  if (!tg || !tg.platform || tg.platform === "unknown") {
+    document.getElementById("error").textContent = "텔레그램 안에서 열어야 값을 돌려줄 수 있습니다";
+  }
+  refresh();
+</script>
+</body>
+</html>
